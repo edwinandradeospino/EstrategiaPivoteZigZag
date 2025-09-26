@@ -1,0 +1,819 @@
+#region Using declarations
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Xml.Serialization;
+using NinjaTrader.Cbi;
+using NinjaTrader.Gui;
+using NinjaTrader.Gui.Chart;
+using NinjaTrader.Gui.SuperDom;
+using NinjaTrader.Gui.Tools;
+using NinjaTrader.Data;
+using NinjaTrader.NinjaScript;
+using NinjaTrader.Core.FloatingPoint;
+using NinjaTrader.NinjaScript.Indicators;
+using NinjaTrader.NinjaScript.DrawingTools;
+#endregion
+
+//This namespace holds Strategies in this folder and is required. Do not change it. 
+namespace NinjaTrader.NinjaScript.Strategies
+{
+    public class EstrategiaPivotesZigZag : Strategy
+    {
+        #region Variables
+        private IndicadorPivotesZigZag indicadorPivotes;
+        private ATR atr;
+        private bool trailingStopActive = false;
+        private double currentStopPrice = 0;
+        private double bestPriceReached = 0;
+        
+        private int tp1ContractsRemaining = 0;
+        private int tp2ContractsRemaining = 0;
+        private int tp3ContractsRemaining = 0;
+        private bool tp1Executed = false;
+        private bool tp2Executed = false;
+        private bool tp3Executed = false;
+        #endregion
+
+        #region Parámetros
+        
+        [NinjaScriptProperty]
+        [Range(1, 200)]
+        [Display(Name = "Tamaño Renko", Description = "Tamaño de los ladrillos Renko en ticks", Order = 1, GroupName = "1. Renko")]
+        public int TamanoRenko { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, 1000)]
+        [Display(Name = "Desviación ZigZag (Puntos)", Description = "Desviación mínima en Puntos para el ZigZag", Order = 2, GroupName = "2. ZigZag")]
+        public double DesviacionZigZag { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, 10)]
+        [Display(Name = "Número Velas Patrón Alcista", Description = "Mínimo de velas bajistas para patrón alcista", Order = 3, GroupName = "3. Patrón de Velas")]
+        public int NumVelasPatronAlcista { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, 10)]
+        [Display(Name = "Número Velas Patrón Bajista", Description = "Mínimo de velas alcistas para patrón bajista", Order = 4, GroupName = "3. Patrón de Velas")]
+        public int NumVelasPatronBajista { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Usar Filtro ATR", Description = "Activa/desactiva el filtro de volatilidad ATR", Order = 5, GroupName = "4. Filtro ATR")]
+        public bool UsarFiltroATR { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, 50)]
+        [Display(Name = "Período ATR", Description = "Período para el cálculo del ATR", Order = 6, GroupName = "4. Filtro ATR")]
+        public int AtrPeriod { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0.1, 10.0)]
+        [Display(Name = "Factor ATR", Description = "Factor multiplicador para el filtro ATR", Order = 7, GroupName = "4. Filtro ATR")]
+        public double AtrFactor { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, 1000)]
+        [Display(Name = "Cantidad Contratos", Description = "Número de contratos para la entrada", Order = 8, GroupName = "5. Gestión de Posición")]
+        public int CantidadContratos { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, 1000)]
+        [Display(Name = "Stop Loss (Ticks)", Description = "Distancia del Stop-Loss en ticks", Order = 9, GroupName = "5. Gestión de Posición")]
+        public int StopLossTicks { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, 1000)]
+        [Display(Name = "Trailing Stop (Ticks)", Description = "Desplazamiento del trailing stop en ticks", Order = 10, GroupName = "5. Gestión de Posición")]
+        public int TrailingStopTicks { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, 1000)]
+        [Display(Name = "Take Profit 1 (Ticks)", Description = "Distancia del TP1 en ticks", Order = 11, GroupName = "6. Take-Profits")]
+        public int TakeProfit1Ticks { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 100)]
+        [Display(Name = "Porcentaje TP1 (%)", Description = "Porcentaje de contratos a cerrar en TP1", Order = 12, GroupName = "6. Take-Profits")]
+        public int PorcentajeTP1 { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Usar TP2", Description = "Activa/desactiva el Take Profit 2", Order = 13, GroupName = "6. Take-Profits")]
+        public bool UsarTP2 { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, 1000)]
+        [Display(Name = "Take Profit 2 (Ticks)", Description = "Distancia del TP2 en ticks", Order = 14, GroupName = "6. Take-Profits")]
+        public int TakeProfit2Ticks { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 100)]
+        [Display(Name = "Porcentaje TP2 (%)", Description = "Porcentaje de contratos a cerrar en TP2", Order = 15, GroupName = "6. Take-Profits")]
+        public int PorcentajeTP2 { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Usar TP3", Description = "Activa/desactiva el Take Profit 3", Order = 16, GroupName = "6. Take-Profits")]
+        public bool UsarTP3 { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, 1000)]
+        [Display(Name = "Take Profit 3 (Ticks)", Description = "Distancia del TP3 en ticks", Order = 17, GroupName = "6. Take-Profits")]
+        public int TakeProfit3Ticks { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 100)]
+        [Display(Name = "Porcentaje TP3 (%)", Description = "Porcentaje de contratos a cerrar en TP3", Order = 18, GroupName = "6. Take-Profits")]
+        public int PorcentajeTP3 { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Cerrar con Señal Opuesta", Description = "Cierra posición con señal contraria", Order = 19, GroupName = "7. Opciones")]
+        public bool CerrarConSenalOpuesta { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Mostrar Debug", Description = "Habilita mensajes de debug", Order = 20, GroupName = "8. Debug")]
+        public bool MostrarDebug { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Mostrar Flechas", Description = "Muestra flechas de entrada", Order = 21, GroupName = "8. Debug")]
+        public bool MostrarFlechas { get; set; }
+
+        #endregion
+
+        #region OnStateChange y OnBarUpdate
+
+        protected override void OnStateChange()
+        {
+            if (State == State.SetDefaults)
+            {
+                Description = "Estrategia de Trading basada en Pivotes ZigZag con gráficos Renko";
+                Name = "EstrategiaPivotesZigZag";
+                Calculate = NinjaTrader.NinjaScript.Calculate.OnBarClose;
+                EntriesPerDirection = 1;
+                EntryHandling = EntryHandling.AllEntries;
+                IsExitOnSessionCloseStrategy = true;
+                ExitOnSessionCloseSeconds = 30;
+                IsFillLimitOnTouch = false;
+                MaximumBarsLookBack = MaximumBarsLookBack.TwoHundredFiftySix;
+                OrderFillResolution = OrderFillResolution.Standard;
+                Slippage = 0;
+                StartBehavior = StartBehavior.WaitUntilFlat;
+                TimeInForce = TimeInForce.Gtc;
+                TraceOrders = false;
+                RealtimeErrorHandling = RealtimeErrorHandling.StopCancelClose;
+                StopTargetHandling = StopTargetHandling.PerEntryExecution;
+                BarsRequiredToTrade = 20;
+                IsInstantiatedOnEachOptimizationIteration = true;
+
+                // Valores por defecto
+                TamanoRenko = 50;
+                DesviacionZigZag = 20;
+                NumVelasPatronAlcista = 2;
+                NumVelasPatronBajista = 2;
+                UsarFiltroATR = true;
+                AtrPeriod = 14;
+                AtrFactor = 2.0;
+                CantidadContratos = 4;
+                StopLossTicks = 100;
+                TrailingStopTicks = 30;
+                TakeProfit1Ticks = 50;
+                PorcentajeTP1 = 50;
+                UsarTP2 = true;
+                TakeProfit2Ticks = 100;
+                PorcentajeTP2 = 25;
+                UsarTP3 = true;
+                TakeProfit3Ticks = 150;
+                PorcentajeTP3 = 25;
+                CerrarConSenalOpuesta = false;
+                MostrarDebug = false;
+                MostrarFlechas = true;
+            }
+            else if (State == State.Configure)
+            {
+                // Validar porcentajes
+                int totalPercentage = PorcentajeTP1;
+                if (UsarTP2) totalPercentage += PorcentajeTP2;
+                if (UsarTP3) totalPercentage += PorcentajeTP3;
+                
+                if (totalPercentage != 100)
+                {
+                    Print("ERROR: La suma de los porcentajes de Take Profit activos debe ser 100");
+                    return;
+                }
+
+                // Configurar el gráfico Renko secundario
+                AddRenko(Instrument.FullName, TamanoRenko, MarketDataType.Last);
+            }
+            else if (State == State.DataLoaded)
+            {
+                // Inicializar indicadores en el gráfico Renko (BarsArray[1])
+                indicadorPivotes = IndicadorPivotesZigZag(Closes[1], DeviationType.Points, DesviacionZigZag, true, 12);
+                atr = ATR(Closes[1], AtrPeriod);
+                ResetTradeManagement();
+                
+                // Mensaje de configuración inicial
+                Print($"=== CONFIGURACIÓN INICIAL ===");
+                Print($"Tamaño Renko: {TamanoRenko} ticks");
+                Print($"Desviación ZigZag: {DesviacionZigZag} puntos");
+                Print($"Tick Size: {TickSize}");
+                Print($"=== FIN CONFIGURACIÓN ===");
+            }
+        }
+
+        protected override void OnBarUpdate()
+        {
+            // Solo operar en el gráfico Renko (BarsArray[1])
+            if (BarsInProgress != 1) return;
+
+            // Verificar que tengamos suficientes barras
+            if (CurrentBars[1] < Math.Max(50, Math.Max(NumVelasPatronAlcista, NumVelasPatronBajista) + 25)) 
+            {
+                if (MostrarDebug && CurrentBars[1] % 10 == 0)
+                    Print($"Barras insuficientes: {CurrentBars[1]}, mínimo requerido: {Math.Max(50, Math.Max(NumVelasPatronAlcista, NumVelasPatronBajista) + 25)}");
+                return;
+            }
+
+            // Debug de pivotes
+            if (MostrarDebug && CurrentBars[1] % 20 == 0)
+            {
+                int pivotCount = indicadorPivotes?.Pivotes?.Count ?? 0;
+                double zigzagValue = 0;
+                try { zigzagValue = indicadorPivotes[0]; } catch { }
+                
+                Print($"=== DIAGNÓSTICO BARRA {CurrentBars[1]} ===");
+                Print($"Pivotes disponibles: {pivotCount}");
+                Print($"ZigZag valor actual: {zigzagValue}");
+                Print($"Precio actual: {Closes[1][0]:F2}");
+                Print($"Posición actual: {Position.MarketPosition} - Cantidad: {Position.Quantity}");
+                Print($"=== FIN DIAGNÓSTICO ===");
+            }
+
+            if (Position.MarketPosition != MarketPosition.Flat)
+            {
+                ManageExistingPosition();
+            }
+            else
+            {
+                EvaluateEntryConditions();
+            }
+        }
+
+        #endregion
+
+        #region Lógica de Entrada
+
+        private void EvaluateEntryConditions()
+        {
+            if (IsLongSignal())
+            {
+                if (MostrarDebug) Print($"Señal LARGA detectada en barra {CurrentBars[1]}");
+                ProcessLongEntry();
+            }
+            else if (IsShortSignal())
+            {
+                if (MostrarDebug) Print($"Señal CORTA detectada en barra {CurrentBars[1]}");
+                ProcessShortEntry();
+            }
+        }
+
+        private bool IsLongSignal()
+        {
+            if (!IsTrendingUpByPivots()) return false;
+            if (!IsLongCandlePattern()) return false;
+            if (UsarFiltroATR && !PassesATRFilter(true)) return false;
+            return true;
+        }
+
+        private bool IsShortSignal()
+        {
+            if (!IsTrendingDownByPivots()) return false;
+            if (!IsShortCandlePattern()) return false;
+            if (UsarFiltroATR && !PassesATRFilter(false)) return false;
+            return true;
+        }
+
+        private bool IsTrendingUpByPivots()
+        {
+            if (indicadorPivotes == null)
+            {
+                if (MostrarDebug) Print("Indicador de pivotes no inicializado");
+                return false;
+            }
+
+            try
+            {
+                var pivotC = indicadorPivotes.GetPivotByLabel('C');
+                var pivotD = indicadorPivotes.GetPivotByLabel('D');
+                
+                if (pivotC == null || pivotD == null)
+                {
+                    if (MostrarDebug) 
+                    {
+                        int pivotCount = indicadorPivotes.Pivotes?.Count ?? 0;
+                        Print($"Pivotes insuficientes para evaluar tendencia alcista. Pivotes disponibles: {pivotCount}");
+                    }
+                    return false;
+                }
+                
+                bool isTrendingUp = pivotC.Value.Price < pivotD.Value.Price;
+                
+                if (MostrarDebug)
+                    Print($"Pivote C: {pivotC.Value.Price:F2}, Pivote D: {pivotD.Value.Price:F2}. Tendencia Alcista: {isTrendingUp}");
+                
+                return isTrendingUp;
+            }
+            catch (Exception ex)
+            {
+                if (MostrarDebug) Print($"Error al evaluar tendencia alcista: {ex.Message}");
+                return false;
+            }
+        }
+
+        private bool IsTrendingDownByPivots()
+        {
+            if (indicadorPivotes == null)
+            {
+                if (MostrarDebug) Print("Indicador de pivotes no inicializado");
+                return false;
+            }
+
+            try
+            {
+                var pivotC = indicadorPivotes.GetPivotByLabel('C');
+                var pivotD = indicadorPivotes.GetPivotByLabel('D');
+                
+                if (pivotC == null || pivotD == null)
+                {
+                    if (MostrarDebug) 
+                    {
+                        int pivotCount = indicadorPivotes.Pivotes?.Count ?? 0;
+                        Print($"Pivotes insuficientes para evaluar tendencia bajista. Pivotes disponibles: {pivotCount}");
+                    }
+                    return false;
+                }
+                
+                bool isTrendingDown = pivotC.Value.Price > pivotD.Value.Price;
+                
+                if (MostrarDebug)
+                    Print($"Pivote C: {pivotC.Value.Price:F2}, Pivote D: {pivotD.Value.Price:F2}. Tendencia Bajista: {isTrendingDown}");
+                
+                return isTrendingDown;
+            }
+            catch (Exception ex)
+            {
+                if (MostrarDebug) Print($"Error al evaluar tendencia bajista: {ex.Message}");
+                return false;
+            }
+        }
+
+        private bool IsLongCandlePattern()
+        {
+            if (Closes[1][0] <= Opens[1][0]) return false;
+
+            int velasBajistasConsecutivas = 0;
+            for (int i = 1; i <= NumVelasPatronAlcista; i++)
+            {
+                if (CurrentBars[1] <= i) return false;
+                if (Closes[1][i] < Opens[1][i])
+                    velasBajistasConsecutivas++;
+                else
+                    break;
+            }
+
+            bool patternValid = velasBajistasConsecutivas >= NumVelasPatronAlcista;
+            if (MostrarDebug) 
+                Print($"Patrón LARGO: {velasBajistasConsecutivas} velas bajistas consecutivas (mínimo {NumVelasPatronAlcista}), vela actual alcista. Válido: {patternValid}");
+            return patternValid;
+        }
+
+        private bool IsShortCandlePattern()
+        {
+            if (Closes[1][0] >= Opens[1][0]) return false;
+
+            int velasAlcistasConsecutivas = 0;
+            for (int i = 1; i <= NumVelasPatronBajista; i++)
+            {
+                if (CurrentBars[1] <= i) return false;
+                if (Closes[1][i] > Opens[1][i])
+                    velasAlcistasConsecutivas++;
+                else
+                    break;
+            }
+
+            bool patternValid = velasAlcistasConsecutivas >= NumVelasPatronBajista;
+            if (MostrarDebug) 
+                Print($"Patrón CORTO: {velasAlcistasConsecutivas} velas alcistas consecutivas (mínimo {NumVelasPatronBajista}), vela actual bajista. Válido: {patternValid}");
+            return patternValid;
+        }
+
+        private bool PassesATRFilter(bool isLongEntry)
+        {
+            if (atr[0] <= 0) return false;
+            
+            double renkoSize = TamanoRenko * TickSize;
+            double atrThreshold = atr[0] * AtrFactor;
+            bool passesFilter = renkoSize > atrThreshold;
+
+            if (MostrarDebug)
+                Print($"Filtro ATR - Tamaño Renko: {renkoSize:F4}, ATR: {atr[0]:F4}, Umbral: {atrThreshold:F4}, Pasa: {passesFilter}");
+
+            return passesFilter;
+        }
+
+        #endregion
+
+        #region Procesamiento de Entradas
+
+        private void ProcessLongEntry()
+        {
+            if (Position.MarketPosition == MarketPosition.Flat)
+            {
+                EnterLong(1, CantidadContratos, "LongEntry");
+                if (MostrarFlechas) Draw.ArrowUp(this, "LongArrow" + CurrentBars[1], true, 0, Lows[1][0] - 2 * TickSize, Brushes.Green);
+                if (MostrarDebug) Print($"ORDEN LARGA A MERCADO enviada en la barra {CurrentBars[1]}");
+                ResetTradeManagement();
+            }
+        }
+
+        private void ProcessShortEntry()
+        {
+            if (Position.MarketPosition == MarketPosition.Flat)
+            {
+                EnterShort(1, CantidadContratos, "ShortEntry");
+                if (MostrarFlechas) Draw.ArrowDown(this, "ShortArrow" + CurrentBars[1], true, 0, Highs[1][0] + 2 * TickSize, Brushes.Red);
+                if (MostrarDebug) Print($"ORDEN CORTA A MERCADO enviada en la barra {CurrentBars[1]}");
+                ResetTradeManagement();
+            }
+        }
+        
+        #endregion
+
+        #region Gestión de Posición
+
+        private void ManageExistingPosition()
+        {
+            if (Position.MarketPosition == MarketPosition.Flat) return;
+            
+            if (MostrarDebug)
+            {
+                Print($"=== GESTIÓN POSICIÓN ACTIVA ===");
+                Print($"Tipo: {Position.MarketPosition}, Cantidad: {Position.Quantity}, Precio entrada: {Position.AveragePrice:F2}");
+                Print($"Precio actual: {Closes[1][0]:F2}, Trailing activo: {trailingStopActive}");
+                Print($"TP1: {tp1Executed}, TP2: {tp2Executed}, TP3: {tp3Executed}");
+                Print($"=== FIN GESTIÓN ===");
+            }
+            
+            ManageManualTakeProfits();
+            ActivateTrailingStopOnTP1Level();
+            if (trailingStopActive) ManageTrailingStop();
+            if (CerrarConSenalOpuesta) EvaluateOppositeSignal();
+        }
+
+        private void ManageManualTakeProfits()
+        {
+            double entryPrice = Position.AveragePrice;
+            double currentPrice = Closes[1][0];
+
+            if (Position.MarketPosition == MarketPosition.Long)
+            {
+                ManageLongTakeProfits(entryPrice, currentPrice);
+            }
+            else if (Position.MarketPosition == MarketPosition.Short)
+            {
+                ManageShortTakeProfits(entryPrice, currentPrice);
+            }
+        }
+
+        private void ManageLongTakeProfits(double entryPrice, double currentPrice)
+        {
+            // TP1 LARGO
+            if (!tp1Executed && currentPrice >= entryPrice + TakeProfit1Ticks * TickSize)
+            {
+                if (MostrarDebug) Print($">>> EJECUTANDO TP1 LARGO: {tp1ContractsRemaining} contratos");
+                ExitLong(1, tp1ContractsRemaining, "TP1Exit", "LongEntry");
+                tp1Executed = true;
+                if (MostrarDebug) Print($"TP1 LARGO COMPLETADO: Cerrando {tp1ContractsRemaining} contratos a {currentPrice:F2}");
+            }
+            
+            // TP2 LARGO
+            if (UsarTP2 && !tp2Executed && tp1Executed && currentPrice >= entryPrice + TakeProfit2Ticks * TickSize)
+            {
+                if (MostrarDebug) Print($">>> EJECUTANDO TP2 LARGO: {tp2ContractsRemaining} contratos");
+                ExitLong(1, tp2ContractsRemaining, "TP2Exit", "LongEntry");
+                tp2Executed = true;
+                if (MostrarDebug) Print($"TP2 LARGO COMPLETADO: Cerrando {tp2ContractsRemaining} contratos a {currentPrice:F2}");
+            }
+            
+            // TP3 LARGO
+            if (UsarTP3 && !tp3Executed && (tp2Executed || !UsarTP2) && currentPrice >= entryPrice + TakeProfit3Ticks * TickSize)
+            {
+                if (MostrarDebug) Print($">>> EJECUTANDO TP3 LARGO: {tp3ContractsRemaining} contratos");
+                ExitLong(1, tp3ContractsRemaining, "TP3Exit", "LongEntry");
+                tp3Executed = true;
+                if (MostrarDebug) Print($"TP3 LARGO COMPLETADO: Cerrando {tp3ContractsRemaining} contratos a {currentPrice:F2}");
+            }
+        }
+
+        private void ManageShortTakeProfits(double entryPrice, double currentPrice)
+        {
+            // TP1 CORTO
+            if (!tp1Executed && currentPrice <= entryPrice - TakeProfit1Ticks * TickSize)
+            {
+                if (MostrarDebug) Print($">>> EJECUTANDO TP1 CORTO: {tp1ContractsRemaining} contratos");
+                ExitShort(1, tp1ContractsRemaining, "TP1ExitShort", "ShortEntry");
+                tp1Executed = true;
+                ForceStopLossUpdate();
+                
+                if (MostrarDebug) 
+                {
+                    Print($"TP1 CORTO COMPLETADO: Cerrando {tp1ContractsRemaining} contratos a {currentPrice:F2}");
+                    Print($"Precio entrada: {entryPrice:F2}, Target TP1: {entryPrice - TakeProfit1Ticks * TickSize:F2}");
+                }
+            }
+            
+            // TP2 CORTO
+            if (UsarTP2 && !tp2Executed && tp1Executed && currentPrice <= entryPrice - TakeProfit2Ticks * TickSize)
+            {
+                if (MostrarDebug) Print($">>> EJECUTANDO TP2 CORTO: {tp2ContractsRemaining} contratos");
+                ExitShort(1, tp2ContractsRemaining, "TP2ExitShort", "ShortEntry");
+                tp2Executed = true;
+                ForceStopLossUpdate();
+                
+                if (MostrarDebug) 
+                {
+                    Print($"TP2 CORTO COMPLETADO: Cerrando {tp2ContractsRemaining} contratos a {currentPrice:F2}");
+                    Print($"Precio entrada: {entryPrice:F2}, Target TP2: {entryPrice - TakeProfit2Ticks * TickSize:F2}");
+                }
+            }
+            
+            // TP3 CORTO
+            if (UsarTP3 && !tp3Executed && (tp2Executed || !UsarTP2) && currentPrice <= entryPrice - TakeProfit3Ticks * TickSize)
+            {
+                if (MostrarDebug) Print($">>> EJECUTANDO TP3 CORTO: {tp3ContractsRemaining} contratos");
+                ExitShort(1, tp3ContractsRemaining, "TP3ExitShort", "ShortEntry");
+                tp3Executed = true;
+                
+                if (MostrarDebug) 
+                {
+                    Print($"TP3 CORTO COMPLETADO: Cerrando {tp3ContractsRemaining} contratos a {currentPrice:F2}");
+                    Print($"Precio entrada: {entryPrice:F2}, Target TP3: {entryPrice - TakeProfit3Ticks * TickSize:F2}");
+                }
+            }
+        }
+
+        private void ActivateTrailingStopOnTP1Level()
+        {
+            if (trailingStopActive) return;
+
+            double entryPrice = Position.AveragePrice;
+            double currentPrice = Closes[1][0];
+
+            // LÓGICA PARA LONG
+            if (Position.MarketPosition == MarketPosition.Long && currentPrice >= entryPrice + TakeProfit1Ticks * TickSize)
+            {
+                trailingStopActive = true;
+                bestPriceReached = currentPrice;
+                currentStopPrice = entryPrice; // Breakeven
+                SetStopLoss(CalculationMode.Price, currentStopPrice);
+                if (MostrarDebug) Print($"Trailing Stop LARGO ACTIVADO en Breakeven: {currentStopPrice:F2}");
+            }
+            // LÓGICA PARA SHORT
+            else if (Position.MarketPosition == MarketPosition.Short && currentPrice <= entryPrice - TakeProfit1Ticks * TickSize)
+            {
+                trailingStopActive = true;
+                bestPriceReached = currentPrice;
+                currentStopPrice = entryPrice; // Breakeven
+                SetStopLoss(CalculationMode.Price, currentStopPrice);
+                
+                if (MostrarDebug) 
+                {
+                    Print($"Trailing Stop CORTO ACTIVADO en Breakeven: {currentStopPrice:F2}");
+                    Print($"Precio entrada: {entryPrice:F2}, Precio actual: {currentPrice:F2}");
+                    Print($"Nivel activación TP1: {entryPrice - TakeProfit1Ticks * TickSize:F2}");
+                    Print($"Contratos bajo trailing: {Position.Quantity}");
+                }
+            }
+        }
+
+        private void ManageTrailingStop()
+        {
+            double currentPrice = Closes[1][0];
+            
+            // LÓGICA PARA LONG
+            if (Position.MarketPosition == MarketPosition.Long)
+            {
+                if (currentPrice > bestPriceReached)
+                {
+                    bestPriceReached = currentPrice;
+                    double newStopPrice = bestPriceReached - TrailingStopTicks * TickSize;
+                    
+                    if (newStopPrice > currentStopPrice)
+                    {
+                        currentStopPrice = newStopPrice;
+                        SetStopLoss(CalculationMode.Price, currentStopPrice);
+                        if (MostrarDebug) Print($"Trailing Stop LARGO actualizado: Mejor precio {bestPriceReached:F2} → Stop en {currentStopPrice:F2}");
+                    }
+                }
+            }
+            // LÓGICA PARA SHORT
+            else if (Position.MarketPosition == MarketPosition.Short)
+            {
+                if (currentPrice < bestPriceReached)
+                {
+                    bestPriceReached = currentPrice;
+                    double newStopPrice = bestPriceReached + TrailingStopTicks * TickSize;
+                    
+                    if (newStopPrice < currentStopPrice)
+                    {
+                        currentStopPrice = newStopPrice;
+                        SetStopLoss(CalculationMode.Price, currentStopPrice);
+                        if (MostrarDebug) 
+                        {
+                            Print($"Trailing Stop CORTO actualizado: Mejor precio {bestPriceReached:F2} → Stop en {currentStopPrice:F2}");
+                            Print($"Diferencia desde entrada: {Position.AveragePrice - currentPrice:F4} puntos");
+                            Print($"Contratos protegidos: {Position.Quantity}");
+                        }
+                    }
+                }
+                
+                // Debug adicional para SHORT cada pocas barras
+                if (MostrarDebug && CurrentBars[1] % 3 == 0) 
+                {
+                    Print($"DEBUG Trailing SHORT - Precio: {currentPrice:F2}, Mejor: {bestPriceReached:F2}, Stop: {currentStopPrice:F2}, Contratos: {Position.Quantity}");
+                }
+            }
+        }
+
+        private void EvaluateOppositeSignal()
+        {
+            if (Position.MarketPosition == MarketPosition.Long && IsShortSignal())
+            {
+                ExitLong();
+                if (MostrarDebug) Print("Cerrando LARGO por señal opuesta");
+            }
+            else if (Position.MarketPosition == MarketPosition.Short && IsLongSignal())
+            {
+                ExitShort();
+                if (MostrarDebug) Print("Cerrando CORTO por señal opuesta");
+            }
+        }
+
+        #endregion
+
+        #region Eventos de Órdenes y Utilidades
+
+        protected override void OnOrderUpdate(Order order, double limitPrice, double stopPrice, int quantity, int filled, double averageFillPrice, OrderState orderState, DateTime time, ErrorCode error, string comment)
+        {
+            if (order.Name.Contains("Entry") && orderState == OrderState.Filled)
+            {
+                SetupInitialStopLoss();
+                CalculateTPContracts();
+                if (MostrarDebug) Print($"Entrada ejecutada: {order.Name} - {quantity} contratos a {averageFillPrice:F2}");
+            }
+            
+            // Debug adicional para TODAS las órdenes
+            if (MostrarDebug)
+            {
+                Print($">>> ORDEN UPDATE: {order.Name} - Estado: {orderState} - Cantidad: {quantity} - Ejecutado: {filled} - Precio: {averageFillPrice:F2}");
+                
+                if (orderState == OrderState.Filled)
+                {
+                    Print($">>> POSICIÓN DESPUÉS DE ORDEN: {Position.MarketPosition} - Cantidad: {Position.Quantity} - Precio promedio: {Position.AveragePrice:F2}");
+                    
+                    // Si es una salida, verificar si el trailing necesita reactivación
+                    if (order.Name.Contains("Exit") && Position.Quantity > 0)
+                    {
+                        Print($">>> SALIDA PARCIAL DETECTADA - Contratos restantes: {Position.Quantity}");
+                        
+                        // Forzar reconfiguración del stop loss si estamos en trailing
+                        if (trailingStopActive && Position.Quantity > 0)
+                        {
+                            Print($">>> REACTIVANDO TRAILING STOP para {Position.Quantity} contratos restantes");
+                            SetStopLoss(CalculationMode.Price, currentStopPrice);
+                        }
+                    }
+                }
+                
+                if (error != ErrorCode.NoError)
+                {
+                    Print($">>> ERROR EN ORDEN: {error} - Comentario: {comment}");
+                }
+            }
+        }
+
+        private void SetupInitialStopLoss()
+        {
+            if (Position.MarketPosition == MarketPosition.Long)
+            {
+                SetStopLoss("LongEntry", CalculationMode.Ticks, StopLossTicks, false);
+                if (MostrarDebug) Print($"Stop Loss inicial LARGO: {StopLossTicks} ticks desde {Position.AveragePrice:F2}");
+            }
+            else if (Position.MarketPosition == MarketPosition.Short)
+            {
+                SetStopLoss("ShortEntry", CalculationMode.Ticks, StopLossTicks, false);
+                if (MostrarDebug) Print($"Stop Loss inicial CORTO: {StopLossTicks} ticks desde {Position.AveragePrice:F2}");
+            }
+        }
+
+        private void CalculateTPContracts()
+        {
+            // Calcular contratos para TP1
+            tp1ContractsRemaining = (int)Math.Round(CantidadContratos * PorcentajeTP1 / 100.0);
+            
+            // Calcular contratos para TP2
+            if (UsarTP2)
+                tp2ContractsRemaining = (int)Math.Round(CantidadContratos * PorcentajeTP2 / 100.0);
+            else
+                tp2ContractsRemaining = 0;
+                
+            // Calcular contratos para TP3 - Los restantes
+            tp3ContractsRemaining = CantidadContratos - tp1ContractsRemaining - tp2ContractsRemaining;
+            
+            // Si TP3 no está activo, todos los contratos restantes van al último TP activo
+            if (!UsarTP3)
+            {
+                if (UsarTP2)
+                    tp2ContractsRemaining += tp3ContractsRemaining;
+                else
+                    tp1ContractsRemaining += tp3ContractsRemaining;
+                tp3ContractsRemaining = 0;
+            }
+            
+            // Validación final
+            int totalCalculated = tp1ContractsRemaining + tp2ContractsRemaining + tp3ContractsRemaining;
+            if (totalCalculated != CantidadContratos)
+            {
+                Print($"ERROR: Distribución incorrecta de contratos. Total: {CantidadContratos}, Calculado: {totalCalculated}");
+            }
+                
+            if (MostrarDebug) 
+            {
+                Print($"=== DISTRIBUCIÓN DE CONTRATOS ===");
+                Print($"Total contratos: {CantidadContratos}");
+                Print($"TP1: {tp1ContractsRemaining} contratos ({PorcentajeTP1}%) - Activo: TRUE");
+                Print($"TP2: {tp2ContractsRemaining} contratos ({(UsarTP2 ? PorcentajeTP2 : 0)}%) - Activo: {UsarTP2}");
+                Print($"TP3: {tp3ContractsRemaining} contratos ({(UsarTP3 ? PorcentajeTP3 : 100 - PorcentajeTP1 - (UsarTP2 ? PorcentajeTP2 : 0))}%) - Activo: {UsarTP3}");
+                Print($"Total calculado: {totalCalculated}");
+                Print($"=== FIN DISTRIBUCIÓN ===");
+            }
+        }
+
+        private void ForceStopLossUpdate()
+        {
+            if (Position.MarketPosition == MarketPosition.Flat) return;
+            
+            if (trailingStopActive && currentStopPrice > 0)
+            {
+                // Cancelar stop existente y crear uno nuevo
+                if (Position.MarketPosition == MarketPosition.Long)
+                {
+                    SetStopLoss("LongEntry", CalculationMode.Price, currentStopPrice, false);
+                }
+                else if (Position.MarketPosition == MarketPosition.Short)
+                {
+                    SetStopLoss("ShortEntry", CalculationMode.Price, currentStopPrice, false);
+                }
+                
+                if (MostrarDebug) Print($">>> STOP LOSS FORZADO a {currentStopPrice:F2} para {Position.Quantity} contratos");
+            }
+        }
+
+        private void ResetTradeManagement()
+        {
+            trailingStopActive = false;
+            currentStopPrice = 0;
+            bestPriceReached = 0;
+            tp1ContractsRemaining = 0;
+            tp2ContractsRemaining = 0;
+            tp3ContractsRemaining = 0;
+            tp1Executed = false;
+            tp2Executed = false;
+            tp3Executed = false;
+            
+            if (MostrarDebug) Print("Variables de gestión de trade reiniciadas");
+        }
+
+        private double GetPriceRange(int bars)
+        {
+            if (CurrentBars[1] < bars) return 0;
+            
+            double highest = double.MinValue;
+            double lowest = double.MaxValue;
+            
+            for (int i = 0; i < bars; i++)
+            {
+                highest = Math.Max(highest, Highs[1][i]);
+                lowest = Math.Min(lowest, Lows[1][i]);
+            }
+            
+            return highest - lowest;
+        }
+
+        #endregion
+    }
+}
